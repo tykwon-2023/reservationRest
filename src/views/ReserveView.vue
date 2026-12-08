@@ -1,5 +1,5 @@
 <script setup>
-import { reactive, ref, computed } from 'vue'
+import { reactive, ref, computed, watch, onMounted } from 'vue'
 import { useReservationStore, TIME_SLOTS } from '@/stores/reservations'
 
 const store = useReservationStore()
@@ -9,23 +9,33 @@ const maxDate = new Date(Date.now() + 60 * 864e5).toISOString().slice(0, 10)
 const form = reactive({ date: today, time: '', people: 2, name: '', phone: '', request: '' })
 const error = ref('')
 const done = ref(null)
+const submitting = ref(false)
+
+const loadError = ref('')
+const refresh = () => store.loadAvailability(form.date).then(() => (loadError.value = '')).catch(() => (loadError.value = '예약 현황을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.'))
+onMounted(refresh)
+watch(() => form.date, refresh)
 
 const slots = computed(() =>
   TIME_SLOTS.map((t) => {
     const past = form.date === today && t <= new Date().toTimeString().slice(0, 5)
-    return { time: t, left: store.remaining(form.date, t), past }
+    return { time: t, left: store.remaining(t), past }
   })
 )
 
-function submit() {
+async function submit() {
   error.value = ''
   if (!form.time) return (error.value = '시간을 선택해 주세요.')
   if (!form.name.trim()) return (error.value = '예약자 이름을 입력해 주세요.')
   if (!/^01[0-9]-?\d{3,4}-?\d{4}$/.test(form.phone.trim())) return (error.value = '휴대폰 번호를 정확히 입력해 주세요. (예: 010-1234-5678)')
+  submitting.value = true
   try {
-    done.value = store.add({ ...form, name: form.name.trim(), phone: form.phone.trim() })
+    done.value = await store.add({ ...form, name: form.name.trim(), phone: form.phone.trim() })
   } catch (e) {
-    error.value = e.message
+    error.value = e.message?.includes('마감') ? e.message : '예약 처리 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.'
+    form.time = ''
+  } finally {
+    submitting.value = false
   }
 }
 function reset() {
@@ -79,7 +89,8 @@ function reset() {
     </div>
     <label>요청사항 (선택)<textarea v-model="form.request" rows="3" placeholder="기념일, 알레르기, 유아 의자 등" /></label>
 
+    <p v-if="loadError" class="error">{{ loadError }}</p>
     <p v-if="error" class="error">{{ error }}</p>
-    <button class="btn" type="submit">예약 확정</button>
+    <button class="btn" type="submit" :disabled="submitting">{{ submitting ? '처리 중…' : '예약 확정' }}</button>
   </form>
 </template>
