@@ -1,13 +1,14 @@
 <script setup>
 import { ref, computed, watch } from 'vue'
 import { useAdminStore } from '@/stores/admin'
+import { seoulToday } from '@/utils/seoulDate'
 
 const admin = useAdminStore()
 const email = ref('')
 const password = ref('')
 const error = ref('')
 const busy = ref(false)
-const date = ref('')
+const date = ref(seoulToday()) // 기본값: 한국 시간 오늘
 const statusFilter = ref('all')
 
 const STATUS = { confirmed: '예약됨', done: '방문 완료', cancelled: '취소됨' }
@@ -25,16 +26,29 @@ async function login() {
   }
 }
 
+function errorMessage(e) {
+  if (e?.code === 'timeout') return '서버 응답이 지연되고 있습니다. 잠시 후 "새로고침"을 눌러 주세요.'
+  if (e?.code === 'permission-denied') return '예약 목록을 볼 권한이 없습니다. 관리자 계정으로 로그인했는지 확인해 주세요.'
+  if (e?.code === 'unavailable') return '서버에 연결할 수 없습니다. 네트워크 상태를 확인해 주세요.'
+  return '예약 목록을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.'
+}
+
 async function reload() {
   error.value = ''
   try {
     await admin.load(date.value)
-  } catch {
-    error.value = '예약 목록을 불러오지 못했습니다. 관리자 권한이 있는 계정인지 확인해 주세요.'
+  } catch (e) {
+    error.value = errorMessage(e)
   }
 }
 watch(() => admin.user, (u) => u && reload(), { immediate: true })
 watch(date, () => admin.user && reload())
+// 자정을 넘겨 페이지를 계속 열어둔 경우를 대비해 한국 시간 기준 오늘을 다시 계산할 수 있게 버튼 제공
+function goToday() {
+  const t = seoulToday()
+  if (date.value === t) reload()
+  else date.value = t
+}
 
 const rows = computed(() =>
   admin.list.filter((r) => statusFilter.value === 'all' || r.status === statusFilter.value)
@@ -77,6 +91,7 @@ async function setStatus(r, status) {
     <div class="card">
       <div class="admin-filter">
         <label>날짜 <input type="date" v-model="date" /></label>
+        <button class="btn ghost small" @click="goToday">오늘</button>
         <button class="btn ghost small" v-if="date" @click="date = ''">전체 보기</button>
         <label>상태
           <select v-model="statusFilter">
@@ -86,14 +101,14 @@ async function setStatus(r, status) {
             <option value="cancelled">취소됨</option>
           </select>
         </label>
-        <button class="btn small" @click="reload" :disabled="admin.loading">새로고침</button>
+        <button class="btn small" @click="reload">새로고침</button>
       </div>
       <div class="muted">예약됨 {{ summary.confirmed }} · 방문 완료 {{ summary.done }} · 취소됨 {{ summary.cancelled }}</div>
     </div>
 
     <p v-if="error" class="error">{{ error }}</p>
     <p v-if="admin.loading" class="muted">불러오는 중…</p>
-    <p v-else-if="!rows.length" class="muted">예약이 없습니다.</p>
+    <p v-else-if="!rows.length" class="muted">{{ date ? `${date} 에 ` : '' }}{{ statusFilter !== 'all' ? '해당 상태의 ' : '' }}예약이 없습니다.</p>
 
     <div v-for="r in rows" :key="r.phoneKey + r.id" :class="['card', 'res', { cancelled: r.status === 'cancelled' }]">
       <div>

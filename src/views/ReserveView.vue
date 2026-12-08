@@ -1,10 +1,12 @@
 <script setup>
 import { reactive, ref, computed, watch, onMounted } from 'vue'
 import { useReservationStore, TIME_SLOTS } from '@/stores/reservations'
+import { seoulToday, seoulNowTime, addDays } from '@/utils/seoulDate'
 
 const store = useReservationStore()
-const today = new Date().toISOString().slice(0, 10)
-const maxDate = new Date(Date.now() + 60 * 864e5).toISOString().slice(0, 10)
+// 한국 시간(Asia/Seoul) 기준 오늘. 기기 시간대와 무관하게 동작
+const today = seoulToday()
+const maxDate = addDays(today, 60)
 
 const form = reactive({ date: today, time: '', people: 2, name: '', phone: '', request: '' })
 const error = ref('')
@@ -18,7 +20,7 @@ watch(() => form.date, refresh)
 
 const slots = computed(() =>
   TIME_SLOTS.map((t) => {
-    const past = form.date === today && t <= new Date().toTimeString().slice(0, 5)
+    const past = form.date === today && t <= seoulNowTime()
     return { time: t, left: store.remaining(t), past }
   })
 )

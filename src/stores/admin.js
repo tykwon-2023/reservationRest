@@ -3,6 +3,9 @@ import { ref } from 'vue'
 import { collectionGroup, doc, getDocs, query, where, writeBatch } from 'firebase/firestore'
 import { onAuthStateChanged, signInWithEmailAndPassword, signOut } from 'firebase/auth'
 import { auth, db } from '@/firebase'
+import { createLatestOnly, withTimeout } from '@/utils/latestOnly'
+
+const LOAD_TIMEOUT_MS = 15000
 
 export const useAdminStore = defineStore('admin', () => {
   const user = ref(null)
@@ -19,11 +22,25 @@ export const useAdminStore = defineStore('admin', () => {
   const login = (email, password) => signInWithEmailAndPassword(auth, email, password)
   const logout = () => signOut(auth)
 
+  const latest = createLatestOnly()
+
+  /**
+   * 예약 목록 조회. date 가 '' 이면 전체 날짜.
+   * - 시작할 때 목록을 즉시 비우고 loading 을 켠다.
+   * - 조회 도중 새 조회가 시작되면(날짜를 빠르게 바꿈) 이전 조회의 결과는 버린다.
+   * - 15초 안에 응답이 없으면 timeout 오류를 던진다 (Firestore getDocs 가 끝나지 않는 경우 대비).
+   */
   async function load(date) {
+    const ticket = latest.start()
+    list.value = []
     loading.value = true
     try {
       const col = collectionGroup(db, 'reservations')
-      const snap = await getDocs(date ? query(col, where('date', '==', date)) : col)
+      const snap = await withTimeout(
+        getDocs(date ? query(col, where('date', '==', date)) : col),
+        LOAD_TIMEOUT_MS
+      )
+      if (!latest.isCurrent(ticket)) return
       list.value = snap.docs
         .map((s) => {
           const d = s.data()
@@ -34,8 +51,12 @@ export const useAdminStore = defineStore('admin', () => {
           }
         })
         .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time))
+    } catch (e) {
+      if (!latest.isCurrent(ticket)) return
+      list.value = []
+      throw e
     } finally {
-      loading.value = false
+      if (latest.isCurrent(ticket)) loading.value = false
     }
   }
 
